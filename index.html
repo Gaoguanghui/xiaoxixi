@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <!-- 立即重定向到主页面 -->
+  <meta http-equiv="refresh" content="0;url=血液循环主页.html?v=1.0">
+  <script>
+    (function() {
+      var target = "血液循环主页.html?v=" + new Date().getTime();
+      // 尽可能早地执行跳转，避免页面资源加载阻塞
+      try {
+        window.location.replace(target);
+      } catch (e) {
+        // 如果 replace 失败，尝试 href
+        window.location.href = target;
+      }
+      
+      // 设置超时保护，防止某些浏览器环境下的异常
+      setTimeout(function() {
+        window.location.href = target;
+      }, 500);
+    })();
+  </script>
+  <title>正在跳转 - 人体血液循环动态演示系统</title>
+  <style>
+    body {
+      background: #020612;
+      color: #00f2fe;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+      font-family: sans-serif;
+    }
+    .loader {
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="loader">
+    <h2>正在载入全息教学系统...</h2>
+    <p>如果未自动跳转，请点击 <a href="血液循环主页.html" style="color: #4facfe;">这里</a>。</p>
+  </div>
+</body>
+</html>

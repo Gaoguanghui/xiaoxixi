@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>医疗科幻AR - 人体血液循环动态演示</title>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.11.4/gsap.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  
+  <!-- 后处理着色器依赖 -->
+  <script src="https://unpkg.com/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  
+  <!-- 后处理核心依赖 -->
+  <script src="https://unpkg.com/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+  
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { 
+      overflow: hidden; 
+      font-family: 'Orbitron', 'Microsoft Yahei', sans-serif;
+      background: #000;
+      perspective: 1000px;
+      opacity: 0;
+      transition: opacity 1s ease;
+    }
+    
+    /* 动态星云背景 */
+    #nebula-bg {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      background: radial-gradient(circle at center, #0a192f 0%, #020610 100%);
+      background-image: 
+        radial-gradient(circle at 15% 50%, rgba(0, 247, 255, 0.05) 0%, transparent 50%),
+        radial-gradient(circle at 85% 30%, rgba(255, 0, 128, 0.05) 0%, transparent 50%);
+    }
+    
+    #container { 
+      width: 100vw; 
+      height: 100vh; 
+      position: relative;
+      z-index: 1;
+      transform-style: preserve-3d;
+    }
+    
+    #canvas { 
+      width: 100%; 
+      height: 100%; 
+      display: block;
+      filter: drop-shadow(0 0 20px rgba(0, 255, 255, 0.15));
+    }
+    
+    /* 玻璃态控制面板 */
+    .control-panel {
+      position: absolute;
+      top: 50%;
+      right: 20px;
+      transform: translateY(-50%);
+      background: rgba(10, 25, 47, 0.4);
+      backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(0, 247, 255, 0.3);
+      border-radius: 16px;
+      padding: 16px;
+      z-index: 100; /* 确保在语音气泡之上 */
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 0 20px rgba(0, 247, 255, 0.1);
+      transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+    
+    .control-panel:hover {
+      background: rgba(10, 25, 47, 0.6);
+      box-shadow: 0 12px 40px rgba(0, 247, 255, 0.2), inset 0 0 30px rgba(0, 247, 255, 0.15);
+    }
+    
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .btn-group-row {
+      display: flex;
+      flex-direction: row;
+      gap: 8px;
+      justify-content: space-between;
+    }
+    
+    .glass-btn {
+      background: rgba(0, 247, 255, 0.05);
+      border: 1px solid rgba(0, 247, 255, 0.2);
+      border-radius: 8px;
+      padding: 10px 16px;
+      color: #00f7ff;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 1px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      text-shadow: 0 0 8px rgba(0, 247, 255, 0.4);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .glass-btn::before {
+      content: '';
+      position: absolute;
+      top: 0; left: -100%; width: 100%; height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(0, 247, 255, 0.2), transparent);
+      transition: left 0.5s ease;
+    }
+    
+    .glass-btn:hover {
+      background: rgba(0, 247, 255, 0.15);
+      transform: scale(1.02) translateY(-2px);
+      box-shadow: 0 6px 20px rgba(0, 247, 255, 0.3);
+    }
+
+    .glass-btn:hover::before {
+      left: 100%;
+    }
+    
+    .glass-btn.active {
+      background: rgba(0, 247, 255, 0.3);
+      border-color: #00f7ff;
+      box-shadow: 0 0 25px rgba(0, 247, 255, 0.6);
+      color: #fff;
+    }
+
+    /* 高对比度切换按钮样式 */
+    .toggle-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      background: rgba(10, 25, 47, 0.6);
+      border: 1px solid rgba(0, 247, 255, 0.3);
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      overflow: hidden;
+    }
+
+    .toggle-btn:hover {
+      border-color: rgba(0, 247, 255, 0.8);
+      box-shadow: 0 0 15px rgba(0, 247, 255, 0.3);
+    }
+
+    .toggle-btn.active {
+      background: rgba(0, 247, 255, 0.15);
+      border-color: #00f7ff;
+      box-shadow: 0 0 20px rgba(0, 247, 255, 0.4);
+    }
+
+    .toggle-label {
+      font-size: 13px;
+      color: #88ccff;
+      letter-spacing: 1px;
+      transition: color 0.3s;
+    }
+
+    .toggle-btn.active .toggle-label {
+      color: #fff;
+      text-shadow: 0 0 8px rgba(0, 247, 255, 0.8);
+    }
+
+    .toggle-indicator {
+      width: 44px;
+      height: 22px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 11px;
+      position: relative;
+      transition: background 0.3s;
+    }
+
+    .toggle-btn.active .toggle-indicator {
+      background: rgba(0, 247, 255, 0.4);
+    }
+
+    .toggle-knob {
+      width: 16px;
+      height: 16px;
+      background: #88ccff;
+      border-radius: 50%;
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    .toggle-btn.active .toggle-knob {
+      left: 25px;
+      background: #fff;
+      box-shadow: 0 0 10px #00f7ff;
+    }
+
+    /* 状态光效动画 */
+    @keyframes status-glow {
+      0% { box-shadow: 0 0 5px rgba(0, 247, 255, 0.2); }
+      50% { box-shadow: 0 0 15px rgba(0, 247, 255, 0.6); }
+      100% { box-shadow: 0 0 5px rgba(0, 247, 255, 0.2); }
+    }
+
+    .toggle-btn.active::after {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      border-radius: 10px;
+      animation: status-glow 2s infinite;
+      pointer-events: none;
+    }
+
+    /* 显微镜遮罩层 */
+    #microscope-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: radial-gradient(circle, transparent 35%, black 60%);
+      pointer-events: none;
+      z-index: 50;
+      display: none;
+      opacity: 0.8;
+    }
+
+    .micro-focus-line {
+      position: absolute;
+      top: 50%; left: 50%;
+      width: 100px; height: 1px;
+      background: rgba(0, 247, 255, 0.5);
+      transform: translate(-50%, -50%);
+    }
+
+    .panel-title {
+      color: #00f7ff;
+      font-size: 12px;
+      margin-bottom: 10px;
+      opacity: 0.8;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+    }
+    
+    /* 数据面板 */
+    .data-panel {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      background: rgba(10, 25, 47, 0.4);
+      backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(0, 247, 255, 0.3);
+      border-radius: 16px;
+      padding: 16px;
+      z-index: 100;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 200px;
+    }
+    
+    .data-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(0, 247, 255, 0.1);
+      padding-bottom: 6px;
+    }
+    
+    .data-label {
+      color: #88ccff;
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+    
+    .data-value {
+      color: #00f7ff;
+      font-size: 16px;
+      font-weight: 700;
+      text-shadow: 0 0 10px rgba(0, 247, 255, 0.6);
+    }
+    
+    /* 语音提示 */
+    .speech-bubble {
+      position: absolute;
+      top: 25px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(10, 25, 47, 0.6);
+      backdrop-filter: blur(12px) saturate(180%);
+      border: 1px solid rgba(0, 247, 255, 0.4);
+      border-radius: 16px;
+      padding: 16px 24px;
+      z-index: 90; /* 低于设置面板，防止重叠时遮挡面板 */
+      box-shadow: 0 8px 32px rgba(0, 247, 255, 0.2);
+      max-width: 500px; /* 限制最大宽度，避免与侧边栏重叠 */
+      width: auto;
+      text-align: center;
+      color: #e0ffff;
+      font-size: 14px;
+      letter-spacing: 1px;
+      line-height: 1.6;
+      opacity: 0;
+      transition: opacity 0.5s ease, transform 0.5s ease;
+      transform: translate(-50%, -20px);
+      pointer-events: none; /* 允许点击穿透，不影响交互 */
+    }
+    
+    .speech-bubble.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+    
+    /* 运动强度面板 - 嵌入式设计 */
+    .exercise-panel-in-control {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(0, 247, 255, 0.2);
+      border-radius: 12px;
+      padding: 8px;
+    }
+    
+    .exercise-levels-horizontal {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    
+    .exercise-level {
+      flex: 1;
+      height: 36px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(0, 247, 255, 0.2);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      color: #88ccff;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      white-space: nowrap;
+    }
+    
+    .exercise-level:hover {
+      background: rgba(0, 247, 255, 0.2);
+      color: #00f7ff;
+    }
+    
+    .exercise-level.active {
+      background: rgba(0, 247, 255, 0.4);
+      color: #fff;
+      border-color: #00f7ff;
+      box-shadow: 0 0 10px rgba(0, 247, 255, 0.4);
+    }
+
+    /* 响应式调整 */
+    @media (max-width: 768px) {
+      .speech-bubble {
+        max-width: 85%;
+        font-size: 12px;
+        top: 80px; /* 移动端下移，避开可能的顶部刘海或控件 */
+      }
+      .exercise-panel {
+        top: 15px;
+        right: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="nebula-bg"></div>
+  
+  <div id="container">
+    <canvas id="canvas"></canvas>
+    
+    <!-- 显微镜遮罩 -->
+    <div id="microscope-overlay">
+        <div class="micro-focus-line" style="transform: translate(-50%, -50%) rotate(90deg);"></div>
+        <div class="micro-focus-line"></div>
+    </div>
+
+    <!-- 语音气泡 -->
+    <div class="speech-bubble" id="speech-bubble">正在初始化全息AR医疗系统...</div>
+    
+    <!-- 控制面板 -->
+    <div class="control-panel">
+      <div class="panel-title">系统视图模式</div>
+      <div class="btn-group">
+        <button class="glass-btn active" id="btn-global">全身全息概览</button>
+        <button class="glass-btn" id="btn-heart">心脏深度解析</button>
+        <button class="glass-btn" id="btn-systemic">体循环(红)追踪</button>
+        <button class="glass-btn" id="btn-pulmonary">肺循环(蓝)追踪</button>
+        <button class="glass-btn" id="btn-micro" style="border-color: #ffaa00; color: #ffaa00;">高倍显微观察</button>
+      </div>
+      
+      <div class="panel-title" style="margin-top: 20px;">运动强度控制</div>
+      <div class="exercise-panel-in-control">
+        <div class="exercise-levels-horizontal">
+          <div class="exercise-level active" data-level="0">静</div>
+          <div class="exercise-level" data-level="1">轻</div>
+          <div class="exercise-level" data-level="2">中</div>
+          <div class="exercise-level" data-level="3">高</div>
+        </div>
+      </div>
+      
+      <div class="panel-title" style="margin-top: 20px;">AR模型控制</div>
+      <div class="btn-group">
+        <div class="toggle-btn active" id="btn-layers">
+          <span class="toggle-label" id="label-layers">全息人体外壳: 开启</span>
+          <div class="toggle-indicator">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+        <div class="toggle-btn" id="btn-pathology">
+          <span class="toggle-label" id="label-pathology">病理学对比: 关闭</span>
+          <div class="toggle-indicator">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-title" style="margin-top: 20px; border-top: 1px solid rgba(0, 247, 255, 0.2); padding-top: 15px;">模块导航</div>
+      <div class="btn-group">
+        <button class="glass-btn" id="btn-back" style="background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.3); color: #fff;">
+          返回经典模拟模式
+        </button>
+      </div>
+    </div>
+    
+    <!-- 数据面板 -->
+    <div class="data-panel">
+      <div class="data-item">
+        <span class="data-label">实时心率 (HR)</span>
+        <span class="data-value" id="heart-rate">75 bpm</span>
+      </div>
+      <div class="data-item">
+        <span class="data-label">循环流速</span>
+        <span class="data-value" id="circulation-time">100%</span>
+      </div>
+      <div class="data-item">
+        <span class="data-label">血氧饱和度</span>
+        <span class="data-value" id="oxygen-sat">98%</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 全局变量
+    let scene, camera, renderer, composer, controls;
+    let heartModel, humanBodyGroup, scanSystem, lungGroup;
+    let vessels = [];
+    let bloodParticles = [];
+    let paths = [];
+    let raycaster = new THREE.Raycaster();
+    let mouse = new THREE.Vector2();
+    
+    let currentView = 'global';
+    let currentSpeed = 1;
+    let exerciseLevel = 0;
+    let showHumanShell = true;
+    let pathologyMode = false;
+    let isMicroMode = false;
+    
+    // 语音合成
+    let speechSynth = window.speechSynthesis;
+    let speechUtterance = new SpeechSynthesisUtterance();
+    speechUtterance.lang = 'zh-CN';
+    speechUtterance.rate = 1.1;
+    speechUtterance.pitch = 1;
+
+    // 颜色常量 - 升级为高饱和荧光色
+    const COLOR_ARTERY = 0xff0033; // 荧光红
+    const COLOR_VEIN = 0x0066ff;   // 荧光蓝
+    const COLOR_HOLO = 0x00f7ff;
+
+    function init() {
+      // 整体渐入
+      document.body.style.opacity = 1;
+
+      // 1. 场景设置
+      scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x020610, 0.005);
+      
+      // 2. 相机设置
+      camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 10, 80);
+      
+      // 3. 渲染器设置
+      renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true, alpha: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.ReinhardToneMapping;
+      
+      // 4. 后处理 (科幻辉光)
+      // 只有在所有依赖加载完成后才初始化
+      try {
+          composer = new THREE.EffectComposer(renderer);
+          const renderPass = new THREE.RenderPass(scene, camera);
+          composer.addPass(renderPass);
+          const bloomPass = new THREE.UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            1.2, // 降低强度，更自然
+            0.4, // 稍微收紧半径
+            0.85 // 提高阈值，只让最亮的部分发光
+          );
+          composer.addPass(bloomPass);
+      } catch (e) {
+          console.error("后处理初始化失败:", e);
+      }
+      
+      // 5. 控制器
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.maxDistance = 150;
+      controls.minDistance = 10;
+      controls.target.set(0, 5, 0);
+      
+      // 6. 光源
+      const ambientLight = new THREE.AmbientLight(0x112233);
+      scene.add(ambientLight);
+      
+      const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+      directionalLight.position.set(10, 20, 20);
+      scene.add(directionalLight);
+      
+      const holoLight = new THREE.PointLight(COLOR_HOLO, 2, 100);
+      holoLight.position.set(0, 15, 10);
+      scene.add(holoLight);
+      
+      // 7. 创建模型
+      createHumanHologram();
+      createHeart();
+      createVascularSystem();
+      
+      // 8. 事件监听
+      addEventListeners();
+      
+      // 9. 启动动画
+      animate();
+      
+      // 10. 开场
+      setTimeout(() => {
+        playIntro();
+      }, 1000);
+    }
+    
+    // 创建全息科幻人体外壳 (同步升级为教学标准版：蓝色网格线框)
+    function createHumanHologram() {
+      humanBodyGroup = new THREE.Group();
+      
+      // 教学版材质：蓝色网格
+      const bodyWireMat = new THREE.MeshBasicMaterial({ 
+        color: 0x00aaff, 
+        transparent: true, 
+        opacity: 0.2,
+        wireframe: true
+      });
+      
+      // 轮廓材质
+      const bodyOutlineMat = new THREE.MeshBasicMaterial({
+        color: 0x00f2fe,
+        transparent: true,
+        opacity: 0.1,
+        side: THREE.BackSide
+      });
+
+      function createTeachingPart(geom, pos, rot = [0,0,0], scale = [1,1,1]) {
+          const mesh = new THREE.Mesh(geom, bodyWireMat);
+          mesh.position.set(pos.x, pos.y, pos.z);
+          mesh.rotation.set(rot[0], rot[1], rot[2]);
+          mesh.scale.set(scale[0], scale[1], scale[2]);
+          
+          const outline = new THREE.Mesh(geom, bodyOutlineMat);
+          outline.position.copy(mesh.position);
+          outline.rotation.copy(mesh.rotation);
+          outline.scale.copy(mesh.scale);
+          outline.scale.multiplyScalar(1.02);
+          
+          humanBodyGroup.add(mesh, outline);
+      }
+
+      // --- 躯干 ---
+      createTeachingPart(new THREE.SphereGeometry(4.2, 16, 16), {x:0, y:13, z:0}, [0,0,0], [1.2, 1.3, 0.85]);
+      createTeachingPart(new THREE.CylinderGeometry(3.5, 3.2, 6, 16), {x:0, y:8, z:0});
+      createTeachingPart(new THREE.SphereGeometry(3.8, 16, 16), {x:0, y:4, z:0}, [0,0,0], [1.05, 0.8, 0.9]);
+
+      // --- 头部 ---
+      createTeachingPart(new THREE.SphereGeometry(2.3, 16, 16), {x:0, y:20.5, z:0}, [0,0,0], [0.85, 1.1, 0.95]);
+      createTeachingPart(new THREE.CylinderGeometry(1.1, 1.4, 2, 12), {x:0, y:18, z:0});
+
+      // --- 四肢 ---
+      function addLimb(side) {
+          createTeachingPart(new THREE.SphereGeometry(1.6, 8, 8), {x:side * 5.2, y:14.8, z:0});
+          createTeachingPart(new THREE.CylinderGeometry(1, 0.85, 6, 8), {x:side * 6.8, y:12.5, z:0}, [0, 0, side * Math.PI / 8]);
+          createTeachingPart(new THREE.SphereGeometry(0.9, 8, 8), {x:side * 8, y:9.5, z:0});
+          createTeachingPart(new THREE.CylinderGeometry(0.85, 0.6, 6, 8), {x:side * 9.2, y:6.5, z:0}, [0, 0, side * Math.PI / 12]);
+          createTeachingPart(new THREE.SphereGeometry(0.7, 8, 8), {x:side * 10, y:3, z:0}, [0,0,0], [0.6, 1, 0.4]);
+          createTeachingPart(new THREE.CylinderGeometry(1.8, 1.4, 9, 8), {x:side * 2.2, y:-1, z:0});
+          createTeachingPart(new THREE.SphereGeometry(1.2, 8, 8), {x:side * 2.2, y:-5.5, z:0.2});
+          createTeachingPart(new THREE.CylinderGeometry(1.4, 0.8, 9, 8), {x:side * 2.2, y:-10, z:0});
+          createTeachingPart(new THREE.BoxGeometry(1.6, 1, 3.8), {x:side * 2.2, y:-14.5, z:1});
+      }
+      addLimb(1); addLimb(-1);
+
+      scene.add(humanBodyGroup);
+
+      // 肺脏模型添加 (独立组以便精细控制)
+      lungGroup = new THREE.Group();
+      const lungMat = new THREE.MeshPhongMaterial({ color: 0x0088ff, emissive: 0x004488, transparent: true, opacity: 0.5 });
+      const leftLung = new THREE.Mesh(new THREE.SphereGeometry(2.5, 16, 16), lungMat);
+      leftLung.scale.set(0.8, 1.5, 0.6); leftLung.position.set(-2.5, 13, -0.5);
+      const rightLung = leftLung.clone(); rightLung.position.x = 2.5;
+      lungGroup.add(leftLung, rightLung);
+      scene.add(lungGroup);
+
+      // 全息底座
+      const baseGroup = new THREE.Group();
+      baseGroup.position.y = -18;
+      const baseRing = new THREE.Mesh(new THREE.TorusGeometry(15, 0.1, 16, 64), new THREE.MeshBasicMaterial({ color: COLOR_HOLO, transparent: true, opacity: 0.5 }));
+      baseRing.rotation.x = Math.PI / 2;
+      baseGroup.add(baseRing);
+      scene.add(baseGroup);
+
+      // 扫描环特效
+      scanSystem = new THREE.Group();
+      scene.add(scanSystem);
+      const ringGeom = new THREE.TorusGeometry(13, 0.04, 16, 100);
+      const ringMat = new THREE.MeshBasicMaterial({ color: COLOR_HOLO, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending });
+      const scanRing = new THREE.Mesh(ringGeom, ringMat);
+      scanRing.rotation.x = Math.PI / 2;
+      scanSystem.add(scanRing);
+      const volumePlane = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 0.5, 64, 1, true), new THREE.MeshBasicMaterial({ color: COLOR_HOLO, transparent: true, opacity: 0.15, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      scanSystem.add(volumePlane);
+      gsap.to(scanSystem.position, { y: 25, duration: 5, repeat: -1, yoyo: true, ease: "sine.inOut" });
+    }
+    
+    // 创建具有解剖学准确性的心脏模型
+    function createHeart() {
+      heartModel = new THREE.Group();
+      heartModel.position.set(1.5, 15, 2);
+      
+      const chamberMat = new THREE.MeshPhongMaterial({
+        color: COLOR_ARTERY,
+        emissive: 0x330000,
+        shininess: 80,
+        transparent: true,
+        opacity: 0.9
+      });
+
+      const atriumMat = new THREE.MeshPhongMaterial({
+        color: 0xaa2244,
+        emissive: 0x220000,
+        shininess: 50,
+        transparent: true,
+        opacity: 0.85
+      });
+
+      // 1. 左心室 (Left Ventricle) - 形成心尖的主要部分
+      const lvGeom = new THREE.SphereGeometry(2.2, 20, 20);
+      const lv = new THREE.Mesh(lvGeom, chamberMat);
+      lv.scale.set(1, 1.4, 0.9);
+      lv.position.set(-0.8, -0.5, 0);
+      lv.rotation.z = Math.PI / 12;
+      heartModel.add(lv);
+
+      // 2. 右心室 (Right Ventricle)
+      const rvGeom = new THREE.SphereGeometry(1.8, 20, 20);
+      const rv = new THREE.Mesh(rvGeom, chamberMat);
+      rv.scale.set(1.1, 1.2, 0.8);
+      rv.position.set(1.2, -0.2, 0.5);
+      heartModel.add(rv);
+
+      // 3. 左心房 (Left Atrium)
+      const laGeom = new THREE.SphereGeometry(1.3, 16, 16);
+      const la = new THREE.Mesh(laGeom, atriumMat);
+      la.scale.set(1, 0.9, 1.1);
+      la.position.set(-0.5, 1.8, -0.5);
+      heartModel.add(la);
+
+      // 4. 右心房 (Right Atrium)
+      const raGeom = new THREE.SphereGeometry(1.4, 16, 16);
+      const ra = new THREE.Mesh(raGeom, atriumMat);
+      ra.scale.set(1.1, 1, 1);
+      ra.position.set(1.5, 1.5, 0.2);
+      heartModel.add(ra);
+
+      // 5. 冠状沟 (Coronary Sulcus) - 视觉特征线
+      const sulcusGeom = new THREE.TorusGeometry(2.5, 0.05, 8, 50);
+      const sulcusMat = new THREE.MeshBasicMaterial({ color: 0x550000, transparent: true, opacity: 0.5 });
+      const sulcus = new THREE.Mesh(sulcusGeom, sulcusMat);
+      sulcus.rotation.x = Math.PI / 2;
+      sulcus.position.y = 0.8;
+      heartModel.add(sulcus);
+
+      // 6. 心尖 (Apex) 增强
+      const apexGeom = new THREE.SphereGeometry(0.8, 12, 12);
+      const apex = new THREE.Mesh(apexGeom, chamberMat);
+      apex.position.set(-1.2, -3, 0);
+      heartModel.add(apex);
+
+      // 为教学添加辅助标签数据 (userData)
+      lv.userData = { name: "左心室 (Left Ventricle)", info: "壁最厚，将血液泵向全身" };
+      rv.userData = { name: "右心室 (Right Ventricle)", info: "将血液泵向肺部进行气体交换" };
+      la.userData = { name: "左心房 (Left Atrium)", info: "接收来自肺部的动脉血" };
+      ra.userData = { name: "右心房 (Right Atrium)", info: "接收来自全身的静脉血" };
+
+      scene.add(heartModel);
+    }
+    
+    // 创建血管系统和血流路径
+    function createVascularSystem() {
+      const arteryMat = new THREE.MeshStandardMaterial({ 
+          color: COLOR_ARTERY, 
+          transparent: true, 
+          opacity: 0.35, 
+          emissive: COLOR_ARTERY,
+          emissiveIntensity: 0.3
+      });
+      const veinMat = new THREE.MeshStandardMaterial({ 
+          color: COLOR_VEIN, 
+          transparent: true, 
+          opacity: 0.35, 
+          emissive: COLOR_VEIN,
+          emissiveIntensity: 0.3
+      });
+      
+      const heartPos = new THREE.Vector3(1.5, 15, 2);
+      const rightHeartPos = new THREE.Vector3(0, 15, 1.5);
+      
+      const arteryPaths = [
+        [heartPos, new THREE.Vector3(1.5, 19, 1), new THREE.Vector3(0, 23.5, 0), new THREE.Vector3(0, 28, 0)],
+        [heartPos, new THREE.Vector3(-2, 18, 0), new THREE.Vector3(-8, 17, 0), new THREE.Vector3(-12, 12, 0), new THREE.Vector3(-14, 2, 0)],
+        [heartPos, new THREE.Vector3(4, 18, 0), new THREE.Vector3(8, 17, 0), new THREE.Vector3(12, 12, 0), new THREE.Vector3(14, 2, 0)],
+        [heartPos, new THREE.Vector3(1, 10, 0), new THREE.Vector3(0, 2, 0), new THREE.Vector3(-3.5, -5, 0), new THREE.Vector3(-3.5, -25, 0)],
+        [heartPos, new THREE.Vector3(1, 10, 0), new THREE.Vector3(0, 2, 0), new THREE.Vector3(3.5, -5, 0), new THREE.Vector3(3.5, -25, 0)]
+      ];
+      
+      const veinPaths = [
+        [new THREE.Vector3(0, 28, 0), new THREE.Vector3(-1, 23.5, 0), new THREE.Vector3(-1, 19, 1), rightHeartPos],
+        [new THREE.Vector3(-14, 2, 0), new THREE.Vector3(-12, 12, 0), new THREE.Vector3(-8, 16, 0), rightHeartPos],
+        [new THREE.Vector3(14, 2, 0), new THREE.Vector3(12, 12, 0), new THREE.Vector3(8, 16, 0), rightHeartPos],
+        [new THREE.Vector3(-3.5, -25, 0), new THREE.Vector3(-3.5, -5, 0), new THREE.Vector3(-1, 2, 0), rightHeartPos],
+        [new THREE.Vector3(3.5, -25, 0), new THREE.Vector3(3.5, -5, 0), new THREE.Vector3(-1, 2, 0), rightHeartPos]
+      ];
+      
+      const lungsLeft = new THREE.Vector3(-4, 14, -2);
+      const lungsRight = new THREE.Vector3(5, 14, -2);
+      
+      const pulmArteryPaths = [
+        [rightHeartPos, new THREE.Vector3(0, 16, 0), lungsLeft],
+        [rightHeartPos, new THREE.Vector3(2, 16, 0), lungsRight]
+      ];
+      
+      const pulmVeinPaths = [
+        [lungsLeft, new THREE.Vector3(-2, 15, 1), heartPos],
+        [lungsRight, new THREE.Vector3(3, 15, 1), heartPos]
+      ];
+
+      function buildVessels(pointsArray, material, isArtery, type) {
+        pointsArray.forEach((points, idx) => {
+          const curve = new THREE.CatmullRomCurve3(points);
+          paths.push({ curve, isArtery, type });
+          
+          const tubeGeometry = new THREE.TubeGeometry(curve, 20, 0.4, 8, false);
+          const tube = new THREE.Mesh(tubeGeometry, material.clone());
+          tube.userData = { type };
+          
+          // 为特定血管添加解剖学数据用于播报
+          if (type === 'systemic' && isArtery && idx === 0) {
+            tube.userData.name = "主动脉";
+            tube.userData.info = "体循环的起点，将左心室泵出的动脉血运往全身。";
+          } else if (type === 'pulmonary' && isArtery) {
+            tube.userData.name = "肺静脉";
+            tube.userData.info = "将肺部氧合后的动脉血送回左心房。注意：肺静脉里流的是动脉血。";
+          } else if (type === 'pulmonary' && !isArtery) {
+            tube.userData.name = "肺动脉";
+            tube.userData.info = "将右心室泵出的静脉血送往肺部进行气体交换。";
+          } else if (type === 'systemic' && !isArtery && idx === 0) {
+            tube.userData.name = "上腔静脉";
+            tube.userData.info = "收集上半身的静脉血回流至右心房。";
+          }
+          
+          vessels.push(tube);
+          scene.add(tube);
+          
+          const particleCount = 40; // 进一步增加数量以实现丝滑流动感
+          const particleGeom = new THREE.SphereGeometry(0.2, 8, 8); // 统一大小，舒适自然
+          
+          for(let i = 0; i < particleCount; i++) {
+            const pMat = new THREE.MeshBasicMaterial({
+              color: isArtery ? COLOR_ARTERY : COLOR_VEIN,
+              transparent: true,
+              opacity: 0.8, 
+              blending: THREE.AdditiveBlending // 荧光色在叠加模式下效果更好，但通过低透明度控制亮度
+            });
+            const mesh = new THREE.Mesh(particleGeom, pMat);
+            scene.add(mesh);
+            
+            bloodParticles.push({
+              mesh: mesh,
+              curve: curve,
+              offset: i / particleCount,
+              isArtery: isArtery,
+              type: type
+            });
+          }
+        });
+      }
+      
+      buildVessels(arteryPaths, arteryMat, true, 'systemic');
+      buildVessels(veinPaths, veinMat, false, 'systemic');
+      buildVessels(pulmArteryPaths, veinMat, false, 'pulmonary');
+      buildVessels(pulmVeinPaths, arteryMat, true, 'pulmonary');
+    }
+    
+    function addEventListeners() {
+      const views = ['global', 'heart', 'systemic', 'pulmonary'];
+      views.forEach(v => {
+        document.getElementById(`btn-${v}`).addEventListener('click', (e) => {
+          document.querySelectorAll('.control-panel .btn-group:first-child .glass-btn').forEach(b => b.classList.remove('active'));
+          e.target.classList.add('active');
+          if (isMicroMode) toggleMicroMode(false);
+          switchView(v);
+        });
+      });
+      
+      document.getElementById('btn-micro').addEventListener('click', (e) => {
+        isMicroMode = !isMicroMode;
+        e.target.classList.toggle('active', isMicroMode);
+        toggleMicroMode(isMicroMode);
+      });
+      
+      document.getElementById('btn-layers').addEventListener('click', (e) => {
+        showHumanShell = !showHumanShell;
+        const btn = document.getElementById('btn-layers');
+        const label = document.getElementById('label-layers');
+        
+        btn.classList.toggle('active', showHumanShell);
+        label.textContent = `全息人体外壳: ${showHumanShell ? '开启' : '关闭'}`;
+        
+        // 遍历所有子部件并应用渐变
+        humanBodyGroup.children.forEach(child => {
+            if (child.material) {
+                gsap.to(child.material, { 
+                    opacity: showHumanShell ? (child.isPoints ? 0.4 : 0.05) : 0, 
+                    duration: 1 
+                });
+            }
+        });
+        
+        // 同时控制扫描系统
+        if (scanSystem) {
+            scanSystem.children.forEach(child => {
+                if (child.material) {
+                    gsap.to(child.material, { 
+                        opacity: showHumanShell ? (child.geometry.type === 'TorusGeometry' ? 0.8 : 0.15) : 0, 
+                        duration: 1 
+                    });
+                }
+            });
+        }
+        
+        showSpeech(`已${showHumanShell ? '开启' : '隐藏'}全息人体外壳`);
+      });
+      
+      document.getElementById('btn-pathology').addEventListener('click', (e) => {
+        pathologyMode = !pathologyMode;
+        const btn = document.getElementById('btn-pathology');
+        const label = document.getElementById('label-pathology');
+        
+        btn.classList.toggle('active', pathologyMode);
+        label.textContent = `病理学对比: ${pathologyMode ? '开启' : '关闭'}`;
+        
+        heartModel.children.forEach(child => {
+          if (child.material && child.material.color) {
+            if (pathologyMode) {
+              gsap.to(child.material.color, { r: 0.5, g: 0.1, b: 0.1, duration: 0.5 });
+              if (child.material.emissive) gsap.to(child.material.emissive, { r: 0.2, g: 0, b: 0, duration: 0.5 });
+            } else {
+              const targetColor = child.material === heartModel.children[2].material || child.material === heartModel.children[3].material ? new THREE.Color(0xaa2244) : new THREE.Color(COLOR_ARTERY);
+              gsap.to(child.material.color, { r: targetColor.r, g: targetColor.g, b: targetColor.b, duration: 0.5 });
+              if (child.material.emissive) gsap.to(child.material.emissive, { r: 0.2, g: 0, b: 0, duration: 0.5 });
+            }
+          }
+        });
+
+        if (pathologyMode) {
+          showSpeech('已开启病理对比：当前展示心肌缺血模拟状态。');
+          setSpeed(currentSpeed * 0.7);
+          document.getElementById('oxygen-sat').textContent = '92% (偏低)';
+        } else {
+          showSpeech('已恢复健康心脏全息模型。');
+          setSpeed(currentSpeed / 0.7);
+          document.getElementById('oxygen-sat').textContent = '98%';
+        }
+      });
+      
+      // 返回经典模式
+      document.getElementById('btn-back').addEventListener('click', () => {
+        gsap.to(document.body, {
+          opacity: 0,
+          duration: 0.8,
+          onComplete: () => {
+            window.location.href = '血液循环主页.html';
+          }
+        });
+      });
+      
+      document.querySelectorAll('.exercise-level').forEach(level => {
+        level.addEventListener('click', (e) => {
+          document.querySelectorAll('.exercise-level').forEach(l => l.classList.remove('active'));
+          level.classList.add('active');
+          exerciseLevel = parseInt(level.dataset.level);
+          updateExerciseState();
+        });
+      });
+      
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        if(composer) composer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // 解剖结构点击交互 (支持心脏腔室和血管)
+      renderer.domElement.addEventListener('click', (event) => {
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+        
+        // 同时检测心脏腔室和血管
+        const intersects = raycaster.intersectObjects([...heartModel.children, ...vessels]);
+        if (intersects.length > 0) {
+          const obj = intersects[0].object;
+          if (obj.userData && obj.userData.name) {
+            showSpeech(`${obj.userData.name}：${obj.userData.info}`);
+            // 高亮选中的结构
+            if (obj.material.emissiveIntensity !== undefined) {
+              const originalIntensity = obj.material.emissiveIntensity;
+              gsap.to(obj.material, { emissiveIntensity: 2, duration: 0.2, yoyo: true, repeat: 1, onComplete: () => {
+                obj.material.emissiveIntensity = originalIntensity;
+              }});
+            }
+          }
+        }
+      });
+    }
+    
+    function toggleMicroMode(active) {
+      isMicroMode = active;
+      const overlay = document.getElementById('microscope-overlay');
+      overlay.style.display = active ? 'block' : 'none';
+      
+      if (active) {
+        // 进入显微模式：聚焦肺部毛细血管，增加粒子数量
+        switchView('pulmonary');
+        gsap.to(camera.position, { z: 5, duration: 2 }); // 极度放大
+        showSpeech("进入100x油镜显微观察模式。正在校准柯勒照明系统...");
+        
+        // 模拟显微镜景深限制：只有部分粒子可见
+        bloodParticles.forEach((p, i) => {
+            if (i % 2 !== 0) p.mesh.visible = false; // 模拟景深外细胞
+        });
+        
+        // 增加对比度调节面板 (模拟DIC)
+        showSpeech("提示：在高倍镜下，若流速过快或聚焦不准，细胞流动感会消失。请微调焦距。");
+      } else {
+        // 恢复全局模式
+        bloodParticles.forEach(p => p.mesh.visible = true);
+        showSpeech("已退出显微模式。");
+      }
+    }
+
+    function switchView(view) {
+      currentView = view;
+      let targetPos = new THREE.Vector3(0, 10, 80);
+      let lookAt = new THREE.Vector3(0, 5, 0);
+      let msg = "";
+      
+      switch(view) {
+        case 'global':
+          targetPos.set(0, 10, 80);
+          msg = "全身循环视图：红色为富氧血，蓝色为缺氧血。";
+          break;
+        case 'heart':
+          targetPos.set(1.5, 15, 20);
+          lookAt.set(1.5, 15, 2);
+          msg = "心脏特写：心脏是血液循环的动力泵。";
+          break;
+        case 'systemic':
+          targetPos.set(-20, 10, 50);
+          msg = "体循环：负责将氧气输送至全身各处。";
+          break;
+        case 'pulmonary':
+          targetPos.set(0, 13, 10); // 极度靠近肺部，原 15
+          lookAt.set(0, 13, 0); // 聚焦于肺部中心
+          msg = "肺循环特写：观察肺部毛细血管与肺泡间的气体交换。";
+          break;
+      }
+      
+      // 1. 视角平滑过渡
+      gsap.to(camera.position, { duration: 1.2, x: targetPos.x, y: targetPos.y, z: targetPos.z, ease: 'power2.inOut' });
+      gsap.to(controls.target, { duration: 1.2, x: lookAt.x, y: lookAt.y, z: lookAt.z, ease: 'power2.inOut' });
+      
+      // 2. 循环组件高亮与隐藏逻辑 (响应时间控制在500ms内)
+      const isSystemic = view === 'systemic';
+      const isPulmonary = view === 'pulmonary';
+      const isGlobal = view === 'global' || view === 'heart';
+
+      // 隐藏/显示人体外壳与肺部
+      if (humanBodyGroup) {
+          gsap.to(humanBodyGroup.position, { y: isGlobal ? 0 : -100, duration: 0.4 });
+      }
+      if (lungGroup) {
+          // 肺部在肺循环或全局模式下显示，体循环模式下隐藏
+          const lungTargetY = (isPulmonary || isGlobal) ? 0 : -100;
+          gsap.to(lungGroup.position, { y: lungTargetY, duration: 0.4 });
+      }
+
+      // 血管与粒子过滤
+      vessels.forEach(v => {
+          const type = v.userData.type;
+          const isMatch = isGlobal || (isSystemic && type === 'systemic') || (isPulmonary && type === 'pulmonary');
+          
+          v.visible = isMatch;
+          if (isMatch) {
+              const intensity = isGlobal ? 0.3 : 0.8; // 降低对比度差异，视觉更自然
+              const opacity = isGlobal ? 0.35 : 0.7;
+              gsap.to(v.material, { opacity: opacity, duration: 0.5 });
+              if (v.material.emissiveIntensity !== undefined) {
+                  gsap.to(v.material, { emissiveIntensity: intensity, duration: 0.5 });
+              }
+          }
+      });
+
+      bloodParticles.forEach(p => {
+          const isMatch = isGlobal || (isSystemic && p.type === 'systemic') || (isPulmonary && p.type === 'pulmonary');
+          p.mesh.visible = isMatch;
+      });
+
+      showSpeech(msg);
+    }
+    
+    function setSpeed(s) {
+      currentSpeed = s;
+      document.getElementById('circulation-time').textContent = `${Math.round(s * 100)}%`;
+    }
+    
+    function updateExerciseState() {
+      let hr = 75;
+      let sp = 1;
+      let labels = ['静息', '轻度运动', '中度运动', '高强度运动'];
+      
+      switch(exerciseLevel) {
+        case 0: hr = 75; sp = 1; break;
+        case 1: hr = 100; sp = 1.3; break;
+        case 2: hr = 130; sp = 1.6; break;
+        case 3: hr = 160; sp = 2.2; break;
+      }
+      
+      document.getElementById('heart-rate').textContent = `${hr} bpm`;
+      setSpeed(sp);
+      showSpeech(`当前状态：${labels[exerciseLevel]}。心率升至 ${hr} bpm。`);
+    }
+    
+    function showSpeech(text) {
+      const bubble = document.getElementById('speech-bubble');
+      bubble.textContent = text;
+      bubble.classList.add('show');
+      
+      speechUtterance.text = text;
+      speechSynth.cancel();
+      speechSynth.speak(speechUtterance);
+      
+      if(window.speechTimer) clearTimeout(window.speechTimer);
+      window.speechTimer = setTimeout(() => {
+        bubble.classList.remove('show');
+      }, 5000);
+    }
+    
+    function playIntro() {
+      showSpeech("欢迎进入医疗科幻AR教学系统。正在扫描人体血液循环网络...");
+      gsap.from(humanBodyGroup.position, {y: -50, duration: 2, ease: "power2.out"});
+    }
+    
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      
+      const time = Date.now() * 0.001;
+      const beatRate = currentSpeed * 5; 
+      const scale = 1 + 0.08 * Math.sin(time * beatRate);
+      heartModel.scale.set(scale, scale, scale);
+      
+      bloodParticles.forEach(p => {
+        p.offset += 0.003 * currentSpeed; // 丝滑自然的流动速度
+        if (p.offset > 1) p.offset = 0;
+        const pos = p.curve.getPointAt(p.offset);
+        p.mesh.position.copy(pos);
+        
+        // 移除所有闪烁与缩放逻辑，保持尺寸恒定，视觉更舒适自然
+      });
+      
+      if(currentView === 'global') {
+        scene.rotation.y = Math.sin(time * 0.1) * 0.1;
+      } else {
+        scene.rotation.y = THREE.MathUtils.lerp(scene.rotation.y, 0, 0.05);
+      }
+      
+      if(composer) {
+          composer.render();
+      } else {
+          renderer.render(scene, camera);
+      }
+    }
+    
+    init();
+  </script>
+</body>
+</html>
